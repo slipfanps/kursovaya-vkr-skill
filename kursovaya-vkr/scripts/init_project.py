@@ -4,7 +4,8 @@
     py -I init_project.py "<путь к папке проекта>" [--dry-run]
 
 Ничего не перезаписывает: если файл уже есть, он пропускается (и об этом сказано в выводе).
-Структура и назначение папок — references/01-start.md, раздел 2."""
+Структура и назначение папок — references/01-start.md, раздел 2. Создаются файлы для любого типа
+материала; те, что работе не нужны (например, КАНДИДАТЫ.md или ЗНАЧЕНИЯ_слов.md), можно не заполнять."""
 import os
 import shutil
 import sys
@@ -36,9 +37,16 @@ FILES = {  # шаблон в assets → куда в проекте
     "VOPROSY_zashchity.md": os.path.join("review", "ВОПРОСЫ_защиты.md"),
     "OTCHET_etapa.md": os.path.join("review", "_шаблоны", "ОТЧЁТ_этапа.md"),
     "humanizer_prompt.md": os.path.join("review", "_шаблоны", "humanizer_prompt.md"),
+    "CHISLA.csv": os.path.join("review", "ЧИСЛА.csv"),
 }
+BOM = {"CHISLA.csv"}                # CSV с BOM: так Excel открывает кириллицу без «кракозябр»
 
-INDEX_CSV = "№;издание;ID;дата;заголовок;автор;жанр;платная;слов;адрес;текст;оригинал;примечание\n"
+INDEX_CSV = ("№;тип;название;автор или орган;дата или период;редакция или версия;"
+             "откуда (издание, адрес, СПС, база, архив);файл;оригинал;доступ;единица места;примечание\n")
+BIB_MD = """# Список литературы: одна запись на строку, без номеров; порядок и номера ставит cite_numbers.py.
+# Если методичка делит список на разделы, писать их строками «## Название раздела».
+# Строки, которые начинаются с одного «#», — комментарии, в список не попадают.
+"""
 TOOLS_README = """# Скрипты проекта
 
 Общие скрипты лежат в папке скилла `kursovaya-vkr/scripts/` (описание — её README.md).
@@ -79,6 +87,11 @@ def main():
                 text = fh.read().replace("<путь к скиллу>", os.path.dirname(HERE).replace(os.sep, "/"))
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
+        elif src and os.path.basename(src) in BOM:
+            with open(src, encoding="utf-8-sig") as fh:
+                text = fh.read()
+            with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+                fh.write(text)
         elif src:
             shutil.copyfile(src, path)
         else:
@@ -95,6 +108,7 @@ def main():
             continue
         write_new(os.path.join(root, dst), src=s)
     write_new(os.path.join(root, "sources", "practical", "index.csv"), INDEX_CSV)
+    write_new(os.path.join(root, "review", "СПИСОК_литературы.md"), BIB_MD)
     write_new(os.path.join(root, "tools", "README.md"), TOOLS_README)
     write_new(os.path.join(root, "input", "ПРОЧТИ.txt"), INPUT_README)
 
@@ -105,7 +119,10 @@ def main():
         print(f"уже были, не трогал: {len(skipped)}")
         for p in skipped:
             print("  =", os.path.relpath(p, root))
-    print("\nДальше: заполнить CLAUDE.md (анкета — references/01-start.md) и положить файлы пользователя в input/.")
+    print("\nДальше: заполнить CLAUDE.md (анкета — references/01-start.md, в том числе тип материала)"
+          " и положить файлы пользователя в input/.")
+    print("Файлы, которые вашей работе не нужны (например, КАНДИДАТЫ.md или ЗНАЧЕНИЯ_слов.md"
+          " при другом типе материала), можно не заполнять.")
 
 
 if __name__ == "__main__":

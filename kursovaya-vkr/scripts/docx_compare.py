@@ -7,27 +7,22 @@
     py -I docx_compare.py <старый.docx> <новый.docx> [--full] [--ignore-nbsp]
 --full: печатать абзацы целиком (по умолчанию первые 300 знаков).
 --ignore-nbsp: считать неразрывный пробел обычным (если менялись только пробелы).
-Итог: числа абзацев, изменённые пары «было/стало» с номерами абзацев."""
+Итог: числа абзацев, изменённые пары «было/стало» с номерами абзацев.
+Формулы Word сравниваются как «⟦формула: …⟧», сноски — как абзацы «[сноска N] …» в конце."""
 import difflib
+import os
 import sys
 
-from docx import Document
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from textio import docx_units  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
-W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 def units(path, nbsp):
-    """Все абзацы документа по порядку, включая абзацы в ячейках таблиц."""
-    doc = Document(path)
-    out = []
-    for p in doc.element.body.iter(W + "p"):
-        t = "".join(x.text or "" for x in p.iter(W + "t"))
-        if nbsp:
-            t = t.replace(" ", " ")
-        out.append(t)
-    return out
+    """Все абзацы документа по порядку (включая ячейки таблиц) с формулами, затем тексты сносок."""
+    return docx_units(path, italic=False, keep_nbsp=not nbsp)
 
 
 def main(argv):

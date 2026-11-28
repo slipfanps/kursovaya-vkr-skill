@@ -6,12 +6,18 @@
 Использование:
     py -I docx_dump.py <работа.docx> [<выход.txt>] [--no-format]
 Без выходного файла печатает в консоль. В конце — сводка: шрифт стиля Normal, поля страницы,
-число абзацев и таблиц, сколько абзацев с интервалом после ≠ 0 (частое замечание преподавателей)."""
+число абзацев и таблиц, сколько абзацев с интервалом после ≠ 0 (частое замечание преподавателей).
+Формулы редактора Word показываются как «⟦формула: …⟧», ссылки на сноски — «[^N]»,
+текст сносок — отдельным блоком в конце (в черновиках со сносками ссылки стоят именно там)."""
+import os
 import sys
 
 from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from textio import W, note_numbers, note_texts, para_text  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
@@ -28,6 +34,8 @@ def main(argv):
     out = argv[2] if len(argv) > 2 and not argv[2].startswith("--") else None
     fmt = "--no-format" not in argv
     doc = Document(src)
+    notes = note_numbers(doc.element.body)
+    cell = lambda c: " / ".join(para_text(p, False, notes, True) for p in c._tc.iter(W + "p"))
     lines, pi, ti, nonzero = [], 0, 0, 0
     for child in doc.element.body.iterchildren():
         tag = child.tag.split("}")[1]
@@ -43,13 +51,16 @@ def main(argv):
                 br = "|РАЗРЫВ_СТР" if ('w:br' in child.xml and 'type="page"' in child.xml) else ""
                 ind = pt(pf.first_line_indent)
                 info = f"|до={pt(pf.space_before)}|после={sa}|абз.отступ={ind}|выравн={pf.alignment}{br}"
-            lines.append(f"[P{pi}|{p.style.name}{info}] {p.text}")
+            lines.append(f"[P{pi}|{p.style.name}{info}] {para_text(child, False, notes, True)}")
         elif tag == "tbl":
             ti += 1
             lines.append(f"[ТАБЛИЦА {ti}]")
             for r in Table(child, doc).rows:
-                lines.append("  | " + " | ".join(c.text.replace("\n", " / ") for c in r.cells) + " |")
+                lines.append("  | " + " | ".join(cell(c) for c in r.cells) + " |")
             lines.append(f"[/ТАБЛИЦА {ti}]")
+    fn = note_texts(doc, notes, italic=False, keep_nbsp=True)
+    if fn:
+        lines += ["", f"[СНОСКИ: {len(fn)}]"] + fn
     text = "\n".join(lines)
     if out:
         open(out, "w", encoding="utf-8").write(text)

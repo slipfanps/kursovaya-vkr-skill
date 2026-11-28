@@ -6,6 +6,7 @@
 
 Использование:
     py -I apply_edits.py <правки.json> [--out-dir папка] [--report отчёт.md] [--inplace] [--dry-run]
+(маски «правки_*.json» скрипт раскрывает сам)
 
 правки.json — JSON-массив (или несколько файлов через пробел — их правки объединяются):
     [{"file": "review/ГЛАВА_2.md", "old": "точный фрагмент", "new": "новый текст",
@@ -25,6 +26,9 @@ import os
 import sys
 from collections import OrderedDict
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from textio import expand  # noqa: E402
+
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
@@ -43,7 +47,7 @@ def main():
     a = ap.parse_args()
 
     edits = []
-    for path in a.edits:
+    for path in expand(a.edits):
         data = json.load(open(path, encoding="utf-8"))
         if isinstance(data, dict):
             data = [data]

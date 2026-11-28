@@ -5,7 +5,9 @@
 на куски по пустым строкам между строками текста (лимит Windows OCR ≈ 10 000 пикселей по высоте).
 
 Использование: py -I extract_strips.py <папка_с_pdf> <папка_для_кусков>
-Куски называются <имя_pdf>_<NN>.png. Дальше: ocr_images.ps1 → склеить .txt по порядку → сверить глазами.
+Обрабатываются все страницы PDF. Куски называются <имя_pdf>_<NN>.png (PDF из одной страницы)
+или <имя_pdf>_p<NNN>_<NN>.png (страница NNN). Дальше: ocr_images.ps1 → склеить .txt по порядку имён →
+сверить глазами. Для обычного скана книги или архивного дела проще render_pdf_pages.ps1 → ocr_images.ps1.
 Лучше сразу просить пользователя сохранять PDF с текстовым слоем (Ctrl+P → «Сохранить как PDF»)
 или одним HTML (SingleFile): тогда OCR не нужен и ошибок букв нет."""
 import io
@@ -52,25 +54,31 @@ def main(src_dir, out_dir):
         if not fn.lower().endswith(".pdf"):
             continue
         key = os.path.splitext(fn)[0]
-        page0 = PdfReader(os.path.join(src_dir, fn), strict=False).pages[0]
-        imgs = {im.name: im for im in page0.images}
-        if not imgs:
-            print(f"{fn}: картинок нет — возможно, в PDF уже есть текст (read_pdf.py --info)")
-            continue
-        strips = [Image.open(io.BytesIO(imgs[n].data)).convert("RGB") for n in sorted(imgs, key=order)]
-        width, total_h = strips[0].size[0], sum(s.size[1] for s in strips)
-        tall = Image.new("RGB", (width, total_h), "white")
-        y = 0
-        for s in strips:
-            tall.paste(s, (0, y))
-            y += s.size[1]
-        cuts = [0]
-        while total_h - cuts[-1] > MAX_CHUNK:
-            cuts.append(find_cut(tall, cuts[-1] + MAX_CHUNK))
-        cuts.append(total_h)
-        for i in range(len(cuts) - 1):
-            tall.crop((0, cuts[i], width, cuts[i + 1])).save(os.path.join(out_dir, f"{key}_{i + 1:02d}.png"))
-        print(f"{key}: полос={len(strips)} размер={width}x{total_h} кусков={len(cuts) - 1}", flush=True)
+        pages = PdfReader(os.path.join(src_dir, fn), strict=False).pages
+        total = 0
+        for pno, page in enumerate(pages, 1):
+            imgs = {im.name: im for im in page.images}
+            if not imgs:
+                print(f"{fn}, стр. {pno}: картинок нет — возможно, в PDF уже есть текст (read_pdf.py --info)")
+                continue
+            stem = key if len(pages) == 1 else f"{key}_p{pno:03d}"
+            strips = [Image.open(io.BytesIO(imgs[n].data)).convert("RGB") for n in sorted(imgs, key=order)]
+            width, total_h = max(s.size[0] for s in strips), sum(s.size[1] for s in strips)
+            tall = Image.new("RGB", (width, total_h), "white")
+            y = 0
+            for s in strips:
+                tall.paste(s, (0, y))
+                y += s.size[1]
+            cuts = [0]
+            while total_h - cuts[-1] > MAX_CHUNK:
+                cuts.append(find_cut(tall, cuts[-1] + MAX_CHUNK))
+            cuts.append(total_h)
+            for i in range(len(cuts) - 1):
+                tall.crop((0, cuts[i], width, cuts[i + 1])).save(os.path.join(out_dir, f"{stem}_{i + 1:02d}.png"))
+            total += len(cuts) - 1
+            print(f"{stem}: полос={len(strips)} размер={width}x{total_h} кусков={len(cuts) - 1}", flush=True)
+        if len(pages) > 1:
+            print(f"{key}: страниц {len(pages)}, кусков всего {total}", flush=True)
 
 
 if __name__ == "__main__":

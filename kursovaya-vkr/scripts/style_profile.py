@@ -7,10 +7,11 @@
      НЕ тексты, сгенерированные нейросетью и НЕ помеченные антиплагиатом как ИИ.
 
 Использование:
-    py -I style_profile.py <файл или папка> [<ещё файлы> …] [--out паспорт.md] [--label "Автор X"]
-Файлы: .txt, .md, .docx (или папка с ними). PDF сначала извлечь в .txt (read_pdf.py --pages … > файл.txt).
+    py -I style_profile.py <файл, папка или маска> [<ещё файлы> …] [--out паспорт.md] [--label "Автор X"]
+Файлы: .txt, .md, .docx (или папка с ними; маски «input/Курсовая_*.docx» скрипт раскрывает сам).
+PDF сначала извлечь в .txt (read_pdf.py --pages … > файл.txt). Блоки кода «```…```» не учитываются.
 Числа — ориентир, а не норма: паспорт дополняется ручными наблюдениями (как вводится пример,
-как устроен разбор, какие связки и обороты повторяются) — см. references/07-pisat-tekst.md."""
+как устроен разбор, какие связки и обороты повторяются) — см. references/07-tekst.md, раздел 2."""
 import glob
 import os
 import re
@@ -19,7 +20,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from textio import paragraphs  # noqa: E402
+from textio import expand, paragraphs  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
@@ -43,7 +44,7 @@ def wcount(s):
 
 def main(argv):
     files, out, label = [], None, None
-    it = iter(argv[1:])
+    it = iter(expand(argv[1:]))
     for x in it:
         if x == "--out":
             out = next(it)
@@ -55,7 +56,7 @@ def main(argv):
             files.append(x)
     if not files:
         sys.exit(__doc__)
-    pars = [p for f in files for p in paragraphs(f) if len(p) > 80 and not p.startswith(("|", "#"))]
+    pars = [p for f in files for p in paragraphs(f, skip_code=True) if len(p) > 80 and not p.startswith(("|", "#"))]
     ss = [s for p in pars for s in sents(p)]
     sl = [wcount(s) for s in ss]
     pl = [len(sents(p)) for p in pars]

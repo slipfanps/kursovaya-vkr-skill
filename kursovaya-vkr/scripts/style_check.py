@@ -2,15 +2,24 @@
 
 Это подсказка для вычитки, а не детектор ИИ: каждое найденное место человек смотрит сам.
 Использование:
-    py -I style_check.py <файл.md|.txt|.docx> [--long 30] [--show 8]
+    py -I style_check.py <файл.md|.txt|.docx> [ещё файлы или маска «review/ГЛАВА_*.md»] [--long 30] [--show 8] [--formulas]
+
+Пороги и правила — значения по умолчанию из опыта; если методичка или руководитель требуют иного
+(авторское «мы», «Там же», групповые ссылки), соответствующую строку счётчика не учитывать.
+Блоки кода «```…```» не проверяются.
 
 Что ищет:
-  1. «мы»-формы (в курсовой и ВКР пишут безлично; «мы» — не больше одного раза на работу);
+  1. «мы»-формы (по умолчанию пишут безлично; «мы» — не больше одного раза на работу);
   2. канцелярит и тяжёлые обороты («в рамках», «посредством», «является», «данный», «осуществляется» …);
+     в праве, экономике и технике часть этих оборотов — обычные формулы и термины («в силу», «в целях»,
+     «является»): счётчик справочный, формулы закона и термины не меняются;
   3. штампы машинного текста («не просто …, а …», «играет ключевую роль», «важно отметить», «таким образом» …);
-  4. «Там же» (у многих проверяющих вызывает раздражение; лучше одна ссылка на абзац);
+  4. «Там же» (по умолчанию лучше одна ссылка на абзац; если методичка требует «Там же», не учитывать);
   5. голые числа в скобках «(23)», «(8, 10)» — номера примеров без пояснения (частое замечание);
+     номера формул («по формуле (3)», строка-формула «$$ … $$ (3)») не считаются; --formulas выключает правило;
   6. несколько разных источников в одном предложении и больше двух — в одном абзаце («сборная солянка»);
+     обзорный абзац (историография, степень разработанности, позиции в доктрине) можно пометить строкой
+     «<!-- обзор -->» перед ним или внутри него — тогда эта проверка для него не делается;
   7. длинные предложения (по умолчанию > 30 слов) и средняя длина предложения;
   8. одинаковые начала соседних предложений;
   9. повторы одних и тех же 4-словных оборотов в разных абзацах (одна мысль разными словами — «дублирование»).
@@ -21,7 +30,7 @@ import sys
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from textio import paragraphs  # noqa: E402
+from textio import expand, paragraphs  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
@@ -52,12 +61,35 @@ def words(s):
     return re.findall(r"[\wёЁ\-]+", s)
 
 
+REVIEW = "<!-- обзор -->"
+FORMULA_BEFORE = re.compile(r"(формул|уравнени|выражени|соотношени|зависимост)[а-яё]*\s*(?:\(\d+(?:\.\d+)?\)\s*(?:[–,-]|и)?\s*)*$")
+
+
 def main(argv):
-    if len(argv) < 2:
+    files = expand([x for k, x in enumerate(argv[1:], 1)
+                    if not x.startswith("--") and argv[k - 1] not in ("--long", "--show")])
+    if not files:
         sys.exit(__doc__)
     long_n = int(argv[argv.index("--long") + 1]) if "--long" in argv else 30
     show = int(argv[argv.index("--show") + 1]) if "--show" in argv else 8
-    pars = [p for p in paragraphs(argv[1]) if not p.lstrip().startswith(("|", "#", "!["))]
+    for f in files:
+        if len(files) > 1:
+            print(f"\n################ {os.path.basename(f)} ################")
+        check(f, long_n, show, "--formulas" in argv)
+
+
+def check(path, long_n, show, no_formula_rule):
+    pars, review, mark_next = [], set(), False
+    for p in paragraphs(path, skip_code=True):
+        if p.strip() == REVIEW:
+            mark_next = True
+            continue
+        if p.lstrip().startswith(("|", "#", "![")):
+            continue
+        if mark_next or REVIEW in p:
+            review.add(len(pars) + 1)
+            mark_next = False
+        pars.append(p.replace(REVIEW, "").strip())
     found = defaultdict(list)
     all_s = []
     for pi, p in enumerate(pars, 1):
@@ -74,15 +106,17 @@ def main(argv):
         for m in re.finditer(r"там же", low):
             found["«Там же»"].append(f"абз. {pi}: …{p[max(0, m.start() - 40):m.end() + 20]}…")
         for m in re.finditer(r"(?<![сSp]\.\s)(?<![сSp]\.)\((\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\)", p):
+            if no_formula_rule or p.lstrip().startswith("$$") or FORMULA_BEFORE.search(p[:m.start()].lower()):
+                continue                                          # номер формулы или ссылка на неё
             found["голые числа в скобках"].append(f"абз. {pi}: …{p[max(0, m.start() - 50):m.end() + 10]}…")
         srcs_par = set()
         for s in sents(p):
             all_s.append((pi, s))
             srcs = {a or b for a, b in CITE.findall(s)}
             srcs_par |= srcs
-            if len(srcs) > 1:
+            if len(srcs) > 1 and pi not in review:
                 found["несколько источников в предложении"].append(f"абз. {pi}: {s[:160]}")
-        if len(srcs_par) > 2:
+        if len(srcs_par) > 2 and pi not in review:
             found["больше двух источников в абзаце"].append(f"абз. {pi}: источники {sorted(srcs_par)} — {p[:100]}…")
     lens = [len(words(s)) for _, s in all_s]
     latin = lambda s: len(re.findall(r"[A-Za-zÄÖÜäöüß]", s)) > len(re.findall(r"[А-Яа-яЁё]", s))

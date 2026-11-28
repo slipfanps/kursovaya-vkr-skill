@@ -8,7 +8,10 @@
 Использование:
     py -I md_to_docx.py --out работа.docx [--template шаблон.docx --keep-until "ВВЕДЕНИЕ"] [--toc]
                         [--font "Times New Roman"] [--size 14] [--indent 1.25] [--line 1.5]
-                        [--margins 3,1.5,2,2] раздел1.md раздел2.md …
+                        [--margins 3,1.5,2,2] [--page-numbers] [--no-first-page-number]
+                        [--code-font "Courier New"] [--code-size 10] [--no-nbsp-percent] раздел1.md раздел2.md …
+Файлы глав перечислять явно и по порядку. Маски («review/ГЛАВА_*.md») скрипт раскрывает сам, по алфавиту;
+в review/ лежат и рабочие заметки — их в сборку не подавать.
 --template: взять стили, поля и начало документа (титул, содержание) из файла кафедры или прошлой версии;
             с --keep-until сохраняется всё до абзаца, который начинается с этого текста, остальное заменяется.
 --replace-between "<заголовок A>" "<заголовок B>" (вместе с --template): заменить в готовой работе одну область —
@@ -20,14 +23,28 @@
             Пример: py -I md_to_docx.py --template итог.docx --replace-between "1.2" "1.3" --out итог_2.docx глава_1_2.md
 --toc:      вставить «СОДЕРЖАНИЕ» и поле оглавления (обновить в Word: правой кнопкой → «Обновить поле» → «целиком», или F9).
 --margins:  левое, правое, верхнее, нижнее поле в см (если нет шаблона). ПРОВЕРИТЬ ПО МЕТОДИЧКЕ.
+--page-numbers: номер страницы внизу по центру (в разделах, где номера в колонтитуле ещё нет);
+            --no-first-page-number — без номера на первой странице (титул считается, но номер не печатается).
+--code-font, --code-size: шрифт и кегль листингов (по методичке; по умолчанию Courier New, 10).
+--no-nbsp-percent: не ставить неразрывный пробел перед «%» (если пользователь решил иначе).
 
 Разметка .md:
   «# …» — заголовок главы (с новой страницы, по центру); «## …» — раздел; «### …» — подраздел;
   абзацы разделяются пустой строкой; *курсив*, **полужирный**, ***оба***;
   строки «| … |» — таблица (первая строка — шапка; строка «|---|» пропускается);
-  абзац «Таблица N – название» — подпись таблицы (над таблицей, слева, без отступа);
+  абзац «Таблица N – название» (и «Таблица А.1 – …» в приложении) — подпись таблицы: над таблицей,
+  слева, без отступа; тире или дефис после номера обязательны, иначе это обычный абзац («Таблица 2 показывает…»);
+  у таблицы шапка повторяется на каждой новой странице («Продолжение таблицы N» Word сам не пишет);
   «![Рисунок N – название](путь/к/картинке.png)» — рисунок по центру и подпись под ним;
+  абзац «Рисунок N – …» без картинки — подпись по центру; «Листинг N – …» — подпись листинга (слева);
+  блок между строками «```» — листинг кода: моноширинный шрифт, одинарный интервал, без отступа,
+  пробелы сохраняются, разметка и неразрывные пробелы внутри не применяются; `код` в строке — моноширинным;
+  строка «$$ текст формулы $$ (3)» — формула по центру, номер у правого края; следующий абзац,
+  начинающийся с «где», — без отступа. Это обычный текст: формулы редактора Word скрипт не создаёт —
+  сложные формулы вставить в Word после сборки (на их месте можно оставить строку-формулу);
+  H~2~O — нижний индекс, м^3^ — верхний (без пробелов внутри);
   абзац, начинающийся с «{c}», — по центру без отступа; строки «- …» — пункты списка с тире.
+Сносок скрипт не создаёт: подстрочные ссылки ставятся в Word после сборки.
 Неразрывные пробелы ставятся сами: после инициалов, в «с. 15», «S. 19», «p. 3», «2008 гг.», перед «%»."""
 import argparse
 import os
@@ -35,37 +52,63 @@ import re
 import sys
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.shared import Cm, Emu, Pt, RGBColor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from textio import expand, md_blocks  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
 
+OPT = {"nbsp_percent": True, "code_font": "Courier New"}
+INLINE = re.compile(r"(\*\*\*|\*\*|\*|~[^~\s]+~|\^[^\^\s]+\^)")
+CAPTION = re.compile(r"(Таблица|Рисунок|Листинг) (?:[А-ЯЁA-Z]\.)?\d+(?:\.\d+)? ?[–—-] ")
+FORMULA = re.compile(r"\$\$(.+?)\$\$\s*(\(\s*[\w.]+\s*\))?\s*$")
+
+
 def nbsp(t):
     t = re.sub(r"(?<![А-ЯЁA-Zа-яёa-z])([А-ЯЁA-Z]\.(?:-[А-ЯЁA-Z]\.)?) (?=[А-ЯЁA-Z])", "\\1\u00a0", t)
     t = re.sub(r"\b(S\.|с\.|p\.|pp\.|т\.|№) (?=\d)", "\\1\u00a0", t)
-    t = re.sub(r"(\d) (гг?\.|вв?\.|%)", "\\1\u00a0\\2", t)
+    t = re.sub(r"(\d) (гг?\.|вв?\.|%)" if OPT["nbsp_percent"] else r"(\d) (гг?\.|вв?\.)", "\\1\u00a0\\2", t)
     return t
+
+
+def add_run(par, text, font, size, bold=False, italic=False, sub=False, sup=False):
+    r = par.add_run(text)
+    r.bold, r.italic = bold or None, italic or None
+    r.font.name, r.font.size = font, Pt(size)
+    r._element.rPr.rFonts.set(qn("w:eastAsia"), font)
+    r.font.color.rgb = RGBColor(0, 0, 0)
+    if sub:
+        r.font.subscript = True
+    if sup:
+        r.font.superscript = True
+    return r
 
 
 def add_inline(par, text, font, size, bold=False, italic=False):
     b, i = bold, italic
-    for tok in re.split(r"(\*\*\*|\*\*|\*)", nbsp(text)):
-        if tok == "***":
-            b, i = not b, not i
-        elif tok == "**":
-            b = not b
-        elif tok == "*":
-            i = not i
-        elif tok:
-            r = par.add_run(tok)
-            r.bold, r.italic = b or None, i or None
-            r.font.name, r.font.size = font, Pt(size)
-            r._element.rPr.rFonts.set(qn("w:eastAsia"), font)
-            r.font.color.rgb = RGBColor(0, 0, 0)
+    for seg in re.split(r"(`[^`]+`)", text):
+        if len(seg) > 1 and seg[0] == seg[-1] == "`":            # `код` — моноширинным, без разметки
+            add_run(par, seg[1:-1], OPT["code_font"], size, b, i)
+            continue
+        for tok in INLINE.split(nbsp(seg)):
+            if tok == "***":
+                b, i = not b, not i
+            elif tok == "**":
+                b = not b
+            elif tok == "*":
+                i = not i
+            elif len(tok) > 2 and tok[0] == tok[-1] == "~":
+                add_run(par, tok[1:-1], font, size, b, i, sub=True)
+            elif len(tok) > 2 and tok[0] == tok[-1] == "^":
+                add_run(par, tok[1:-1], font, size, b, i, sup=True)
+            elif tok:
+                add_run(par, tok, font, size, b, i)
 
 
 def fmt(par, indent, line, align=WD_ALIGN_PARAGRAPH.JUSTIFY, first=True):
@@ -122,7 +165,65 @@ def table(doc, rows, a):
             p = cell.paragraphs[0]
             fmt(p, 0, 1.0, WD_ALIGN_PARAGRAPH.LEFT if ri else WD_ALIGN_PARAGRAPH.CENTER, first=False)
             add_inline(p, r[ci] if ci < len(r) else "", a.font, small, bold=(ri == 0))
+    trpr = t.rows[0]._tr.get_or_add_trPr()                  # шапка повторяется на новой странице
+    hdr = OxmlElement("w:tblHeader")
+    hdr.set(qn("w:val"), "true")
+    trpr.append(hdr)
     return t
+
+
+def listing(doc, code, a):
+    """Блок кода: строка = абзац, моноширинный шрифт, одинарный интервал, пробелы как в исходнике."""
+    lines = code.replace("\t", "    ").split("\n")
+    for k, ln in enumerate(lines):
+        p = doc.add_paragraph()
+        fmt(p, 0, 1.0, WD_ALIGN_PARAGRAPH.LEFT, first=False)
+        if len(lines) <= 40 and k < len(lines) - 1:      # короткий листинг не рвётся между страницами
+            p.paragraph_format.keep_with_next = True
+        add_run(p, ln or " ", a.code_font, a.code_size)
+
+
+def formula(doc, expr, num, a):
+    """Строка-формула: текст по центру, номер «(N)» у правого края (табуляцией)."""
+    p = doc.add_paragraph()
+    if not num:
+        fmt(p, 0, a.line, WD_ALIGN_PARAGRAPH.CENTER, first=False)
+        add_inline(p, expr.strip(), a.font, a.size)
+        return
+    fmt(p, 0, a.line, WD_ALIGN_PARAGRAPH.LEFT, first=False)
+    sec = doc.sections[-1]
+    width = sec.page_width - sec.left_margin - sec.right_margin
+    p.paragraph_format.tab_stops.add_tab_stop(Emu(int(width / 2)), WD_TAB_ALIGNMENT.CENTER)
+    p.paragraph_format.tab_stops.add_tab_stop(Emu(int(width)), WD_TAB_ALIGNMENT.RIGHT)
+    add_inline(p, "\t" + expr.strip() + "\t" + num.replace(" ", ""), a.font, a.size)
+
+
+def page_numbers(doc, a):
+    """Поле PAGE внизу по центру в каждом разделе, где номера ещё нет; при желании — без номера на первой странице."""
+    for k, sec in enumerate(doc.sections, 1):
+        if a.no_first_page_number:
+            sec.different_first_page_header_footer = True
+        if not a.page_numbers or (k > 1 and sec.footer.is_linked_to_previous):
+            continue
+        ft = sec.footer
+        if "PAGE" in ft._element.xml:
+            print(f"раздел {k}: в нижнем колонтитуле уже есть номер страницы — не трогаю")
+            continue
+        p = ft.paragraphs[0] if ft.paragraphs and not ft.paragraphs[0].text.strip() else ft.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r = add_run(p, "", a.font, a.size)
+        for kind, txt in (("begin", None), ("instr", " PAGE "), ("separate", None), ("text", "1"), ("end", None)):
+            if kind == "instr":
+                e = OxmlElement("w:instrText")
+                e.set(qn("xml:space"), "preserve")
+                e.text = txt
+            elif kind == "text":
+                e = OxmlElement("w:t")
+                e.text = txt
+            else:
+                e = OxmlElement("w:fldChar")
+                e.set(qn("w:fldCharType"), kind)
+            r._r.append(e)
 
 
 def _text(e):
@@ -187,7 +288,17 @@ def main():
     ap.add_argument("--indent", type=float, default=1.25)
     ap.add_argument("--line", type=float, default=1.5)
     ap.add_argument("--margins", default="3,1.5,2,2")
+    ap.add_argument("--page-numbers", action="store_true")
+    ap.add_argument("--no-first-page-number", action="store_true")
+    ap.add_argument("--code-font", default="Courier New")
+    ap.add_argument("--code-size", type=float, default=10)
+    ap.add_argument("--no-nbsp-percent", action="store_true")
     a = ap.parse_args()
+    a.parts = expand(a.parts)
+    OPT["nbsp_percent"], OPT["code_font"] = not a.no_nbsp_percent, a.code_font
+    missing = [x for x in a.parts if not os.path.isfile(x)]
+    if missing:
+        sys.exit("нет файлов: " + ", ".join(missing))
     if os.path.abspath(a.out) == os.path.abspath(a.template or ""):
         sys.exit("--out не должен совпадать с --template: шаблон не перезаписываем")
     if a.replace_between and (not a.template or a.keep_until or a.toc):
@@ -229,11 +340,13 @@ def main():
     last_old = old[-1] if old else None               # всё новое python-docx добавляет после него
     for path in a.parts:
         base = os.path.dirname(os.path.abspath(path))
-        blocks = [b.strip("\n") for b in re.split(r"\n\s*\n", open(path, encoding="utf-8").read()) if b.strip()]
-        for b in blocks:
+        prev = None
+        for bkind, b in md_blocks(open(path, encoding="utf-8").read()):
             s = b.strip()
             kind = "p"
-            if s.startswith("### "):
+            if bkind == "code":
+                listing(doc, b, a); kind = "listing"
+            elif s.startswith("### "):
                 heading(doc, 3, s[4:].strip(), a, first_h1); kind = "h3"
             elif s.startswith("## "):
                 heading(doc, 2, s[3:].strip(), a, first_h1); kind = "h2"
@@ -252,10 +365,14 @@ def main():
                 c = doc.add_paragraph()
                 fmt(c, 0, a.line, WD_ALIGN_PARAGRAPH.CENTER, first=False)
                 add_inline(c, m.group(1), a.font, a.size); kind = "figure"
-            elif re.match(r"Таблица \d", s):
+            elif "\n" not in s and FORMULA.match(s):
+                m = FORMULA.match(s)
+                formula(doc, m.group(1), m.group(2), a); kind = "formula"
+            elif CAPTION.match(s):
                 p = doc.add_paragraph()
-                fmt(p, 0, a.line, WD_ALIGN_PARAGRAPH.LEFT, first=False)
-                p.paragraph_format.keep_with_next = True
+                center = s.startswith("Рисунок")
+                fmt(p, 0, a.line, WD_ALIGN_PARAGRAPH.CENTER if center else WD_ALIGN_PARAGRAPH.LEFT, first=False)
+                p.paragraph_format.keep_with_next = not center
                 add_inline(p, " ".join(s.split()), a.font, a.size); kind = "caption"
             elif s.startswith("{c}"):
                 p = doc.add_paragraph()
@@ -275,14 +392,18 @@ def main():
                 kind = "numbered"
             else:
                 p = doc.add_paragraph()
-                fmt(p, a.indent, a.line)
+                where = prev == "formula" and re.match(r"где\b", s, re.I)   # «где …» после формулы — без отступа
+                fmt(p, a.indent, a.line, first=not where)
                 add_inline(p, " ".join(s.split()), a.font, a.size)
             counts[kind] = counts.get(kind, 0) + 1
+            prev = kind
     if anchor is not None:                            # перенести собранное на место удалённой области
         new = [e for e in last_old.itersiblings() if e.tag != qn("w:sectPr")]
         for e in new:
             anchor.addprevious(e)
         print(f"область «{a.replace_between[0]}» … «{a.replace_between[1]}» заменена: {len(new)} новых элементов")
+    if a.page_numbers or a.no_first_page_number:
+        page_numbers(doc, a)
     doc.save(a.out)
     print(f"записано: {a.out}; блоков: {counts}. Дальше: открыть в Word, обновить оглавление (F9), "
           f"сохранить; посмотреть PDF глазами (word_tools.ps1 -Pdf …).")

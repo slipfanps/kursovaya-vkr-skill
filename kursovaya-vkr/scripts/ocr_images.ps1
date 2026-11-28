@@ -1,5 +1,7 @@
 # Распознаёт все PNG/JPG из папки встроенным OCR Windows (Windows.Media.Ocr) и пишет по одному .txt на картинку.
-# Язык: de-DE, ru-RU, en-US и т. п. (должен быть установлен языковой пакет Windows с распознаванием текста).
+# Язык -Lang: по умолчанию ru-RU; для иноязычного текста en-US, de-DE, fr-FR и т. п. (должен быть установлен
+# языковой пакет Windows с распознаванием текста). Рукописи и дореформенную орфографию OCR не читает:
+# такие листы студент расшифровывает сам, неясное помечается «[нрзб.]», а не достраивается.
 # Лимит Windows OCR — около 10 000 пикселей по высоте: длинные картинки сначала резать (extract_strips.py).
 # Пример: powershell -NoProfile -ExecutionPolicy Bypass -File ocr_images.ps1 -InDir "C:\tmp\render" -OutDir "C:\tmp\ocr" -Lang ru-RU
 # После OCR текст ОБЯЗАТЕЛЬНО сверить со страницей глазами: буквы (ä/ö/ü/ß, ё, й) и цифры путаются.
@@ -7,9 +9,8 @@
 param(
   [Parameter(Mandatory=$true)][string]$InDir,
   [Parameter(Mandatory=$true)][string]$OutDir,
-  [string]$Lang = 'de-DE'
+  [string]$Lang = 'ru-RU'
 )
-# Распознаёт все PNG/JPG из папки средствами Windows (Windows.Media.Ocr) и пишет по одному .txt на картинку.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
