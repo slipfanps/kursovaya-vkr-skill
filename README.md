@@ -95,3 +95,7 @@ kursovaya-vkr/
 ├── assets/        12 templates for project files
 └── scripts/       20 scripts and their README
 ```
+
+## License
+
+MIT. The full text is in [LICENSE](LICENSE). You may use, change and share the skill, including in your own projects, as long as you keep the license notice.
